@@ -507,7 +507,11 @@ These savings are valid on the witness itself. After any redundant free columns 
 
 Write W for the type set of that witness. Add one row per chosen missing type within budget. Compute both X and Y closures again on the enlarged type set using all designated columns. The lift passes if every surviving closure contains clades tracing on W to all required prescriptions. This contradicts the row witness, since the larger tree would restrict to the forbidden display on the actual rows of W. All these computations use only types, even if the original row witness contains many rows of one type.
 
-The four-column pass has 476 ordered signatures with X alone surviving. The lift handles 448. In 24 of the other 28, neither S nor T varies within X. That leaves only 3.f.a and d.3.b, together with the results of interchanging S and T.
+The initial four-column screen deliberately overcounts. There are 476 ordered signatures on which closure from X avoids a crossing and closure from Y does not. The lift handles 448 of those 476. In 24 of the other 28, neither S nor T varies within X. That leaves only 3.f.a and d.3.b, together with the results of interchanging S and T.
+
+**Independent count check.** Closure assumes joint feasibility of the free supports. The raw screen does not precheck this premise. A separate binary-tree recursion finds that 28 of the 476 candidates already have no tree at all. This leaves 448 genuinely feasible X-only signatures, of which 424 passed the lift directly and 24 did not. The two occurrences of 448 refer to different sets. The program reports the four infeasible signatures in the group left by the lift. None is needed for the exceptional cases below.
+
+The recursion in independent.py tests all 4,095 nonempty subsets of the twelve row types, including degenerate restrictions. It splits each prospective subtree into two children in every possible way. A gain that has already occurred, or is forced here by positive leaves on both sides, requires all the remaining negative leaves in just one child whenever the subtree also has a positive leaf. Propagate this condition until a wholly negative subtree can be lost. Starting with the gain of A on the stem is equivalent to prescribing X. Starting with B similarly prescribes Y. Binary trees suffice since any multifurcation can be refined preserving all event clades. In 6,142 choices of orientation on feasible type sets, the recursion and the closure test agree throughout. The other type sets are excluded by feasibility alone. This comparison checks root decisions independently of the witness-count argument.
 
 ### Refinement by a fifth column
 
@@ -696,6 +700,7 @@ Save the source blocks as named and run with Python 3.10 or newer, standard libr
 
     python -I -B triangle_check.py
     python -I -B pair_check.py
+    python -I -B independent.py
 
 ### Recorded output
 
@@ -712,6 +717,18 @@ Save the source blocks as named and run with Python 3.10 or newer, standard libr
     Splitting X ['3.f.a', '5.f.c', 'b.5.d', 'd.3.b']
     3.f.a refinements tested 108 remaining 0
     d.3.b refinements tested 81 remaining 3
+    
+    independent.py
+    Type sets tested 4095
+    Orientation comparisons 8190 disagreements 0
+    Of these, comparisons on feasible input 6142
+    Distinct nonempty columns with all three regions 3198
+    X possible False Y possible False 988
+    X possible False Y possible True 448
+    X possible True Y possible False 448
+    X possible True Y possible True 1314
+    Raw X-only closure candidates 476 already infeasible 28
+    Already infeasible among 28 first-pass exceptions ['1.e.7', '1.f.7', '1.e.f', '1.f.f']
 
 ### triangle_check.py
 
@@ -1207,4 +1224,91 @@ if __name__=="__main__":
             left.append((w>>12,w&(w>>12)))
         print(ds(u), "refinements tested",cases,"remaining",len(left))
         assert sorted(left)==([] if u==0xaf3 else [(0xa00,j) for j in (0x200,0x800,0xa00)])
+```
+
+### independent.py
+
+```python
+"""Check the four-column root decisions by a second algorithm.
+Run with Python 3.10+ from this file's directory. No packages required.
+"""
+from functools import cache
+from pathlib import Path
+from runpy import run_path
+from collections import Counter
+
+# Rows 0..3 are X, 4..7 are Y, 8..11 are Z. The low two bits encode S,T.
+columns = [
+    sum(1<<r for r in range(12) if condition(r)) for condition in
+    (lambda r: r>=4, lambda r: r//4!=1, lambda r: r&1, lambda r: r&2)
+]
+
+@cache
+def tree(rows, started):
+    # A set bit in started means this mutation's gain has already occurred.
+    # Its remaining zeros in this subtree have to form a single clade.
+    if rows.bit_count()<2:
+        return True
+    left=(rows-1)&rows
+    while left>rows^left:
+        right=rows^left
+        active=started
+        for i,support in enumerate(columns):
+            if not rows&support:
+                continue
+            if left&support and right&support:
+                active |= 1<<i
+            if active>>i&1 and left&~support and right&~support:
+                break
+        else:
+            if tree(left,active) and tree(right,active):
+                return True
+        left=(left-1)&rows
+    return False
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    lookup=run_path(str(Path(__file__).parent/'pair_check.py'))
+    close=lookup['closure']
+    assert columns==lookup['P']
+    counts=Counter()
+    all_cases=eligible=raw_x=extra=0
+    live_tests=0
+    extra_left=[]
+    for rows in range(1,4096):
+        cov=[rows&v for v in columns]
+        permitted=tree(rows,0)
+        if permitted:live_tests+=2
+        result=[]
+        for root in (0,1):
+            actual=tree(rows,1<<root)
+            predicted=permitted and close(rows,cov,cov[root]) is not None
+            assert actual==predicted,(rows,root,actual,predicted)
+            result.append(actual)
+            all_cases+=1
+        assert any(result)==permitted
+        if (all(rows&t for t in (15,240,3840)) and all(cov)
+            and len(set(cov))==4):
+            eligible+=1
+            counts[tuple(result)]+=1
+            if close(rows,cov,cov[0]) and not close(rows,cov,cov[1]):
+                raw_x+=1
+                if not permitted:
+                    extra+=1
+                    if not any(lookup['check'](rows,m) for m in range(15,0,-2)):
+                        extra_left.append(lookup['ds'](rows))
+    print('Type sets tested',all_cases//2)
+    print('Orientation comparisons',all_cases,'disagreements',0)
+    print('Of these, comparisons on feasible input',live_tests)
+    print('Distinct nonempty columns with all three regions',eligible)
+    for flags,n in sorted(counts.items()):
+        print('X possible',flags[0],'Y possible',flags[1],n)
+    print('Raw X-only closure candidates',raw_x,'already infeasible',extra)
+    print('Already infeasible among 28 first-pass exceptions',extra_left)
+    assert raw_x==counts[True,False]+extra
+    assert counts[True,False]==counts[False,True]
+
+if __name__=='__main__':
+    main()
 ```
