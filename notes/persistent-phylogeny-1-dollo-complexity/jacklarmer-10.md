@@ -189,3 +189,129 @@ Finally suppose relaxed K and strict L fail. Now t≥1 because relaxed K needs a
 The central and end cases exhaust the ways to reject both possible clades. Each gives an impossible restriction to at most k+4 rows or contradicts criticality directly. This contradicts the choice of a smallest counterexample. Together with the earlier construction this gives the proposed sharp maximum of k+4 for k ≥ 8.
 
 The final direct-case argument is deductive. Independent review should include the computer-assisted inputs to the earlier reductions, especially the small-width census, the cover projections and the four-column selector. The finite local checks in notes 8 and 9 are cross-checks of particular steps. They do not certify an unbounded theorem on their own.
+
+## Finite check of the final split
+
+The standalone Python script below checks the equivalences in the section on splitting off L. It enumerates rooted binary trees using the same tree generator as note 9. For each input it compares the global problem prescribing X to the two strict tests, the global problem prescribing Y to the two relaxed tests, and the free problem to their disjunction.
+
+The ranges are 1–3 rows each in L,H,Z with total at most five, plus q,y. The mandatory supports are A,B and the smallest bridge. Choose zero through five additional columns from the lists in the script, with nonsingleton ordinary supports and local holes, and the stated trace conditions. These finite checks exercise the algebra of the split, including columns imposing requirements in both blocks. They do not check all widths, the shared-cut counting argument or the earlier reductions.
+
+Running with Python 3.10 or newer and assertions enabled gave
+
+    Direct-case matrices 427948 infeasible 257783 disagreements 0
+
+### check_direct.py
+
+```python
+"""Check the direct-case split of note 10 by explicit binary tree enumeration.
+
+Run with Python 3.10+ and assertions enabled.
+Tests the oriented feasibility equivalences, not the witness size inequalities.
+"""
+from functools import cache
+from itertools import combinations, product
+
+def subsets(v):
+    a = v
+    while True:
+        yield a
+        if not a:
+            return
+        a = (a - 1) & v
+
+@cache
+def trees(v):
+    if v & (v - 1) == 0:
+        return [(v,)]
+    # The first leaf belongs to exactly one child. This fixes child order.
+    b = v & -v
+    return [(v,) + l + r for s in subsets(v ^ b) if s != v ^ b
+            for l in trees(b | s) for r in trees(v ^ (b | s))]
+
+@cache
+def displays(v):
+    clades = {s: 0 for s in subsets(v)}
+    free = clades.copy()
+    for i, family in enumerate(trees(v)):
+        bit = 1 << i
+        for g in family + (0,):
+            clades[g] |= bit
+            free[g] |= bit
+            for l in family:
+                if l & ~g == 0:
+                    free[g ^ l] |= bit
+    return free, clades
+
+def accepts(v, columns, required=()):
+    free, clades = displays(v)
+    possible = free[0]
+    for s in columns:
+        possible &= free[s]
+    for s in required:
+        possible &= clades[s]
+    return bool(possible)
+
+def lists(items, lo, hi):
+    for n in range(lo, hi + 1):
+        yield from combinations(items, n)
+
+def verify(a, b, c):
+    l = (1 << a) - 1
+    h = ((1 << b) - 1) << a
+    z = ((1 << c) - 1) << (a + b)
+    k, x = h | z, l | h
+    q = 1 << (a + b + c)
+    y = q << 1
+    u = l | k | q | y
+    # Tuple fields specify (global support, strict L, strict K, relaxed L,
+    # relaxed K). Positive entries mean free supports and negative entries
+    # clades. Zero is no constraint. Each local marked problem uses q.
+    required = [(u ^ x, 0, -(q | h), 0, q | z),
+                (x | z, 0, 0, 0, 0), (q | k, 0, 0, 0, 0)]
+    options = []
+    for t in subsets(l):
+        if not t:
+            continue
+        if t.bit_count() > 1:
+            options.append((t, t, 0, t, 0))
+            options.append((u ^ t, -t, 0, q | (l ^ t), 0))
+        if t == l:
+            continue
+        options.append((q | k | t, -(l ^ t), 0, -(q | t), 0))
+        for e in subsets(k):
+            if e and (not e & z or e & h == h):
+                options.append((t | e, -(l ^ t), -(q | e), -(q | t), -(q | (k ^ e))))
+    for t in subsets(k):
+        if t.bit_count() > 1:
+            options.append((t, 0, t, 0, t))
+        if t and h & ~t:
+            options.append((l | t, 0, q | t, 0, -(q | (k ^ t))))
+        if t != z and t & z == z and h & ~t:
+            options.append((q | y | t, 0, -(q | (k ^ t)), 0, q | t))
+
+    def test(rows, data):
+        return accepts(rows, [s for s in data if s > 0], [-s for s in data if s < 0])
+
+    count = failed = 0
+    for extra in lists(options, 0, 5):
+        all_cols, sx, sk, rl, rk = zip(*required, *extra)
+        first = test(l, sx) and test(k | q, sk)
+        second = test(l | q, rl) and test(k | q, rk)
+        assert first == accepts(u, all_cols, [x]), (x,k,l,extra,"strict")
+        assert second == accepts(u, all_cols, [q | y]), (x,k,l,extra,"relaxed")
+        assert (first or second) == accepts(u, all_cols), (x,k,l,extra)
+        count += 1
+        failed += not (first or second)
+    return count, failed
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions")
+    count = failed = 0
+    for a,b,c in product(range(1,4),repeat=3):
+        if a + b + c <= 5:
+            n,m = verify(a,b,c)
+            count += n
+            failed += m
+    print("Direct-case matrices", count, "infeasible", failed, "disagreements", 0)
+```
